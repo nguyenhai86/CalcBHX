@@ -1,4 +1,4 @@
-const CACHE_NAME = 'calc-bhx-v2';
+const CACHE_NAME = 'calc-bhx-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,9 @@ const CORE_ASSETS = [
   './script.js',
   './manifest.json',
   './Icno-Bach-Hoa-Xanh-Tra-H.png',
-  './8cd8f924-0e9f-4742-a7be-1e00c0710176.ico'
+  './icon-192.png',
+  './icon-512.png',
+  './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

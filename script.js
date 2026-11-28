@@ -39,7 +39,6 @@ async function copyToClipboard(text) {
     }
   } catch (e) {}
 
-  // Fallback cho trình duyệt cũ hoặc môi trường không HTTPS
   try {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -60,7 +59,6 @@ let soundEnabled = loadStorage('bhx_sound', true);
 let darkMode = loadStorage('bhx_dark_mode', false);
 let autoResetMs = loadStorage('bhx_auto_reset_ms', 1000);
 if (!AUTO_RESET_OPTIONS.includes(autoResetMs)) autoResetMs = 1000;
-let qrAutoCopy = loadStorage('bhx_qr_auto_copy', false);
 let isScrollLocked = false;
 
 // ================= HỆ THỐNG ÂM THANH & RUNG =================
@@ -90,7 +88,7 @@ function vibrateDevice(pattern = 12) {
   } catch (e) {}
 }
 
-// ================= HỆ THỐNG CHUYỂN TAB VÀ MENU =================
+// ================= HỆ THỐNG CHUYỂN TAB, HEADER & MENU =================
 const tabBtns = document.querySelectorAll('.tab-btn');
 const tabContents = document.querySelectorAll('.tab-content');
 let activeTabId = 'tab-gia';
@@ -98,6 +96,11 @@ let activeTabId = 'tab-gia';
 const fabMenuContainer = document.getElementById('fab-menu-container');
 const mainFabBtn = document.getElementById('main-fab-btn');
 const fabDropdown = document.getElementById('fab-dropdown');
+const quickThemeBtn = document.getElementById('quick-theme-btn');
+const themeIconMoon = document.getElementById('theme-icon-moon');
+const themeIconSun = document.getElementById('theme-icon-sun');
+const floatingUnlockBtn = document.getElementById('floating-unlock-btn');
+
 const menuAddDiscount = document.getElementById('menu-add-discount');
 const menuToggleScroll = document.getElementById('menu-toggle-scroll');
 const menuAutoReset = document.getElementById('menu-auto-reset');
@@ -108,10 +111,21 @@ const menuWakeLock = document.getElementById('menu-wake-lock');
 function applyTheme() {
   document.body.classList.toggle('dark-mode', darkMode);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', darkMode ? '#111317' : '#008b4b');
+  if (metaTheme) metaTheme.setAttribute('content', darkMode ? '#0e1217' : '#008b4b');
   if (menuToggleTheme) {
     menuToggleTheme.textContent = darkMode ? '☀️ Chế độ tối: BẬT' : '🌙 Chế độ tối: TẮT';
   }
+  if (themeIconMoon && themeIconSun) {
+    themeIconMoon.classList.toggle('hidden', darkMode);
+    themeIconSun.classList.toggle('hidden', !darkMode);
+  }
+}
+
+function toggleTheme() {
+  darkMode = !darkMode;
+  saveStorage('bhx_dark_mode', darkMode);
+  applyTheme();
+  vibrateDevice(10);
 }
 
 function updateMenuLabels() {
@@ -124,23 +138,19 @@ function updateMenuLabels() {
     const label = autoResetMs === 0 ? 'TẮT' : `${(autoResetMs / 1000).toFixed(1)}s`;
     menuAutoReset.textContent = `⏱️ Tự xóa số: ${label}`;
   }
-  if (menuToggleScroll) {
-    menuToggleScroll.style.display = activeTabId === 'tab-gia' ? 'block' : 'none';
-  }
-  if (menuAddDiscount) {
-    menuAddDiscount.style.display = activeTabId === 'tab-gia' ? 'block' : 'none';
-  }
-  if (menuAutoReset) {
-    menuAutoReset.style.display = activeTabId === 'tab-gia' ? 'block' : 'none';
-  }
+  const isPriceTab = activeTabId === 'tab-gia';
+  if (menuToggleScroll) menuToggleScroll.style.display = isPriceTab ? 'block' : 'none';
+  if (menuAddDiscount) menuAddDiscount.style.display = isPriceTab ? 'block' : 'none';
+  if (menuAutoReset) menuAutoReset.style.display = isPriceTab ? 'block' : 'none';
 }
 
-// 1. Logic chuyển tab
+// Chuyển tab
 tabBtns.forEach((btn) => {
   btn.onclick = () => {
     const targetId = btn.getAttribute('data-target');
     if (targetId === activeTabId) return;
 
+    vibrateDevice(10);
     tabBtns.forEach((b) => b.classList.remove('active'));
     tabContents.forEach((c) => c.classList.remove('active'));
     btn.classList.add('active');
@@ -151,16 +161,10 @@ tabBtns.forEach((btn) => {
       setScrollLock(false);
     }
     updateMenuLabels();
-
-    if (targetId === 'tab-qr') {
-      if (typeof startScan === 'function') startScan();
-    } else {
-      if (typeof stopScan === 'function') stopScan();
-    }
   };
 });
 
-// 2. Logic Bật/Tắt Dropdown Menu
+// Dropdown Menu
 if (mainFabBtn) {
   mainFabBtn.onclick = (e) => {
     e.stopPropagation();
@@ -173,9 +177,16 @@ if (mainFabBtn) {
   });
 }
 
+if (quickThemeBtn) {
+  quickThemeBtn.onclick = () => toggleTheme();
+}
+
 function setScrollLock(locked) {
   isScrollLocked = locked;
   document.body.classList.toggle('no-scroll', isScrollLocked);
+  if (floatingUnlockBtn) {
+    floatingUnlockBtn.classList.toggle('hidden', !isScrollLocked);
+  }
   if (menuToggleScroll) {
     menuToggleScroll.innerHTML = isScrollLocked
       ? '🔒 Khóa cuộn trang: <span style="color:var(--bhx-orange)">ĐANG BẬT</span>'
@@ -188,6 +199,13 @@ if (menuToggleScroll) {
     setScrollLock(!isScrollLocked);
     fabDropdown.classList.add('hidden');
     showToast(isScrollLocked ? 'Đã khóa cuộn màn hình' : 'Đã mở khóa cuộn');
+  };
+}
+
+if (floatingUnlockBtn) {
+  floatingUnlockBtn.onclick = () => {
+    setScrollLock(false);
+    showToast('Đã mở khóa cuộn');
   };
 }
 
@@ -217,9 +235,7 @@ if (menuToggleSound) {
 
 if (menuToggleTheme) {
   menuToggleTheme.onclick = () => {
-    darkMode = !darkMode;
-    saveStorage('bhx_dark_mode', darkMode);
-    applyTheme();
+    toggleTheme();
     fabDropdown.classList.add('hidden');
   };
 }
@@ -242,6 +258,7 @@ const giaGocEl = document.getElementById('gia-goc');
 const chuaLamTronEl = document.getElementById('chua-lam-tron');
 const activeDiscountBadge = document.getElementById('active-discount-badge');
 const buttonContainer = document.getElementById('button-container');
+const btnQuickAddDiscount = document.getElementById('btn-quick-add-discount');
 const priceHistoryStrip = document.getElementById('price-history-strip');
 const priceHistoryItemsEl = document.getElementById('price-history-items');
 const btnClearPriceHistory = document.getElementById('btn-clear-price-history');
@@ -317,12 +334,12 @@ function renderPriceHistory() {
 
     const origText = formatNumber(entry.originalPrice);
     const discText = entry.discount !== null ? ` -${entry.discount}%` : '';
-    const prefix = document.createTextNode(`${origText}${discText} → `);
+    chip.appendChild(document.createTextNode(`${origText}${discText} → `));
+
     const strong = document.createElement('strong');
     strong.textContent = formatNumber(entry.finalPrice);
-
-    chip.appendChild(prefix);
     chip.appendChild(strong);
+
     chip.onclick = () => {
       vibrateDevice(10);
       currentInput = entry.input;
@@ -377,7 +394,6 @@ function updateDisplay() {
   const formattedFinal = formatNumber(finalPrice);
   giaGhiTemEl.textContent = formattedFinal;
 
-  // Tự động co cỡ chữ khi số tiền lớn
   giaGhiTemEl.classList.remove('size-md', 'size-sm');
   if (formattedFinal.length >= 11) {
     giaGhiTemEl.classList.add('size-sm');
@@ -459,8 +475,7 @@ document.querySelectorAll('.key').forEach((key) => {
   key.addEventListener('mouseleave', () => key.classList.remove('pressed'));
 
   key.onclick = () => {
-    const val = key.getAttribute('data-key');
-    handleKeypadInput(val);
+    handleKeypadInput(key.getAttribute('data-key'));
   };
 });
 
@@ -539,6 +554,14 @@ function renderModalDiscountList() {
   });
 }
 
+function openDiscountModal() {
+  if (fabDropdown) fabDropdown.classList.add('hidden');
+  renderModalDiscountList();
+  settingsModal.classList.remove('hidden');
+  newDiscountInput.value = '';
+  newDiscountInput.focus();
+}
+
 function addNewDiscountRate() {
   const newRate = parseInt(newDiscountInput.value, 10);
   if (isNaN(newRate) || newRate <= 0 || newRate > 99) {
@@ -558,15 +581,8 @@ function addNewDiscountRate() {
   showToast(`Đã thêm mức giảm ${newRate}%`);
 }
 
-if (menuAddDiscount) {
-  menuAddDiscount.onclick = () => {
-    fabDropdown.classList.add('hidden');
-    renderModalDiscountList();
-    settingsModal.classList.remove('hidden');
-    newDiscountInput.value = '';
-    newDiscountInput.focus();
-  };
-}
+if (menuAddDiscount) menuAddDiscount.onclick = openDiscountModal;
+if (btnQuickAddDiscount) btnQuickAddDiscount.onclick = openDiscountModal;
 
 if (btnCancelModal) {
   btnCancelModal.onclick = () => settingsModal.classList.add('hidden');
@@ -666,6 +682,7 @@ const hsdCheckPanel = document.getElementById('hsd-mode-check');
 
 subTabBtns.forEach((btn) => {
   btn.onclick = () => {
+    vibrateDevice(10);
     subTabBtns.forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     const mode = btn.getAttribute('data-hsd-mode');
@@ -690,39 +707,51 @@ const presetBtns = document.querySelectorAll('#hsd-presets .chip-btn');
 
 let hsdUnit = 'day'; // 'day' | 'month' | 'year'
 
+function syncActivePreset() {
+  const val = songayInput.value.trim();
+  presetBtns.forEach((btn) => {
+    const match = btn.getAttribute('data-val') === val && btn.getAttribute('data-unit') === hsdUnit;
+    btn.classList.toggle('active', match);
+  });
+}
+
 function setHsdUnit(unit) {
   hsdUnit = unit;
   unitBtns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-unit') === unit));
   const placeholders = { day: 'Ví dụ: 30', month: 'Ví dụ: 6', year: 'Ví dụ: 1' };
   songayInput.placeholder = placeholders[unit] || 'Ví dụ: 30';
+  syncActivePreset();
   calculateHSD();
 }
 
 unitBtns.forEach((btn) => {
-  btn.onclick = () => setHsdUnit(btn.getAttribute('data-unit'));
+  btn.onclick = () => {
+    vibrateDevice(10);
+    setHsdUnit(btn.getAttribute('data-unit'));
+  };
 });
 
 presetBtns.forEach((btn) => {
   btn.onclick = () => {
     vibrateDevice(10);
-    const val = btn.getAttribute('data-val');
-    const unit = btn.getAttribute('data-unit');
-    songayInput.value = val;
+    songayInput.value = btn.getAttribute('data-val');
     if (!nsxInput.value) {
       nsxInput.value = toInputDateString(getTodayLocal());
     }
-    setHsdUnit(unit);
+    setHsdUnit(btn.getAttribute('data-unit'));
   };
 });
 
 if (btnNsxToday) {
   btnNsxToday.onclick = () => {
+    vibrateDevice(10);
     nsxInput.value = toInputDateString(getTodayLocal());
     calculateHSD();
   };
 }
 if (btnNsxYesterday) {
   btnNsxYesterday.onclick = () => {
+    vibrateDevice(10);
     const d = getTodayLocal();
     d.setDate(d.getDate() - 1);
     nsxInput.value = toInputDateString(d);
@@ -731,6 +760,7 @@ if (btnNsxYesterday) {
 }
 
 function calculateHSD() {
+  syncActivePreset();
   const dateObj = parseLocalDate(nsxInput.value);
   const rawDuration = parseInt(songayInput.value, 10);
 
@@ -898,380 +928,6 @@ if (btnClearCheckNsx) {
   };
 }
 
-// ================= LOGIC TAB 3: QUÉT MÃ QR & BARCODE =================
-let html5QrCode = null;
-let isScanning = false;
-let qrHistory = loadStorage('qrHistory', []);
-if (!Array.isArray(qrHistory)) qrHistory = [];
-
-let lastScannedText = '';
-let lastScannedTime = 0;
-
-const qrResultBox = document.getElementById('qr-result-box');
-const qrResultText = document.getElementById('qr-result-text');
-const qrScanFlash = document.getElementById('qr-scan-flash');
-const btnScan = document.getElementById('btn-scan');
-const btnFlash = document.getElementById('btn-flash');
-const btnScanFile = document.getElementById('btn-scan-file');
-const qrFileInput = document.getElementById('qr-file-input');
-const chkAutoCopy = document.getElementById('chk-auto-copy');
-const zoomControl = document.getElementById('zoom-control');
-const zoomSlider = document.getElementById('zoom-slider');
-const zoomValueEl = document.getElementById('zoom-value');
-const qrHistoryList = document.getElementById('qr-history-list');
-const qrCountEl = document.getElementById('qr-count');
-const qrSearchInput = document.getElementById('qr-search-input');
-const btnCopyAllQr = document.getElementById('btn-copy-all-qr');
-const btnClearQr = document.getElementById('btn-clear-qr');
-
-let isFlashOn = false;
-
-if (chkAutoCopy) {
-  chkAutoCopy.checked = qrAutoCopy;
-  chkAutoCopy.onchange = () => {
-    qrAutoCopy = chkAutoCopy.checked;
-    saveStorage('bhx_qr_auto_copy', qrAutoCopy);
-    showToast(qrAutoCopy ? 'Đã bật tự động copy khi quét' : 'Đã tắt tự động copy');
-  };
-}
-
-function triggerScanFlash() {
-  if (!qrScanFlash) return;
-  qrScanFlash.classList.add('active');
-  setTimeout(() => qrScanFlash.classList.remove('active'), 220);
-}
-
-function renderQrHistory() {
-  if (!qrHistoryList) return;
-  if (qrCountEl) qrCountEl.textContent = String(qrHistory.length);
-  if (qrSearchInput) {
-    qrSearchInput.classList.toggle('hidden', qrHistory.length < 2);
-  }
-
-  const keyword = (qrSearchInput?.value || '').trim().toLowerCase();
-  qrHistoryList.innerHTML = '';
-
-  const filtered = qrHistory
-    .map((item, idx) => ({ item, idx }))
-    .filter(({ item }) => !keyword || String(item.text).toLowerCase().includes(keyword));
-
-  if (filtered.length === 0) {
-    const emptyLi = document.createElement('li');
-    emptyLi.className = 'qr-empty';
-    emptyLi.textContent = keyword ? 'Không tìm thấy mã phù hợp' : 'Chưa có mã nào được lưu';
-    qrHistoryList.appendChild(emptyLi);
-    return;
-  }
-
-  filtered.forEach(({ item, idx }) => {
-    const li = document.createElement('li');
-    li.className = 'qr-item';
-    if (item.copied) li.classList.add('copied');
-
-    const contentDiv = document.createElement('div');
-    contentDiv.className = 'qr-item-content';
-
-    const timeDiv = document.createElement('div');
-    timeDiv.className = 'qr-item-time';
-    timeDiv.appendChild(document.createTextNode(item.time || ''));
-
-    if (item.count && item.count > 1) {
-      const countSpan = document.createElement('span');
-      countSpan.className = 'qr-count-tag';
-      countSpan.textContent = `×${item.count}`;
-      timeDiv.appendChild(countSpan);
-    }
-
-    if (item.copied) {
-      const copiedSpan = document.createElement('span');
-      copiedSpan.className = 'qr-copied-tag';
-      copiedSpan.textContent = '✓ Đã Copy';
-      timeDiv.appendChild(copiedSpan);
-    }
-
-    const textDiv = document.createElement('div');
-    textDiv.className = 'qr-item-text';
-    textDiv.textContent = item.text; // An toàn chống XSS
-
-    contentDiv.appendChild(timeDiv);
-    contentDiv.appendChild(textDiv);
-
-    li.onclick = async () => {
-      if (await copyToClipboard(item.text)) {
-        playBeep(1400, 0.07);
-        vibrateDevice(15);
-        qrHistory[idx].copied = true;
-        saveStorage('qrHistory', qrHistory);
-        renderQrHistory();
-        showToast('Đã copy mã!');
-      } else {
-        showToast('Không thể sao chép mã');
-      }
-    };
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'del-btn';
-    delBtn.textContent = 'Xóa';
-    delBtn.onclick = (e) => {
-      e.stopPropagation();
-      qrHistory.splice(idx, 1);
-      saveStorage('qrHistory', qrHistory);
-      renderQrHistory();
-    };
-
-    li.appendChild(contentDiv);
-    li.appendChild(delBtn);
-    qrHistoryList.appendChild(li);
-  });
-}
-
-async function onScanSuccess(decodedText, _decodedResult, skipDebounce = false) {
-  const now = Date.now();
-  if (!skipDebounce && decodedText === lastScannedText && now - lastScannedTime < 2000) {
-    return;
-  }
-
-  lastScannedText = decodedText;
-  lastScannedTime = now;
-
-  triggerScanFlash();
-  playBeep(1500, 0.09);
-  vibrateDevice([35, 25, 35]);
-  qrResultText.textContent = decodedText;
-
-  const d = new Date();
-  const timeString = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
-
-  let autoCopied = false;
-  if (qrAutoCopy) {
-    autoCopied = await copyToClipboard(decodedText);
-    if (autoCopied) showToast(`Đã quét & copy: ${decodedText}`);
-  } else {
-    showToast('Quét thành công!');
-  }
-
-  // Gom mã trùng lặp kèm bộ đếm số lần quét
-  const existingIdx = qrHistory.findIndex((entry) => entry.text === decodedText);
-  if (existingIdx !== -1) {
-    const existing = qrHistory.splice(existingIdx, 1)[0];
-    qrHistory.unshift({
-      text: decodedText,
-      time: timeString,
-      copied: autoCopied,
-      count: (existing.count || 1) + 1
-    });
-  } else {
-    qrHistory.unshift({ text: decodedText, time: timeString, copied: autoCopied, count: 1 });
-  }
-
-  if (qrHistory.length > 100) qrHistory.pop();
-  saveStorage('qrHistory', qrHistory);
-  renderQrHistory();
-}
-
-function getQrInstance() {
-  if (typeof Html5Qrcode === 'undefined') {
-    showToast('Chưa tải được thư viện quét mã (cần mạng lần đầu).');
-    return null;
-  }
-  if (!html5QrCode) {
-    html5QrCode = new Html5Qrcode('qr-reader', {
-      experimentalFeatures: {
-        useBarCodeDetectorIfSupported: true
-      }
-    });
-  }
-  return html5QrCode;
-}
-
-function resetCameraControls() {
-  isFlashOn = false;
-  if (btnFlash) {
-    btnFlash.classList.add('hidden');
-    btnFlash.textContent = '⚡ BẬT ĐÈN FLASH';
-  }
-  if (zoomControl) zoomControl.classList.add('hidden');
-}
-
-function startScan() {
-  if (isScanning) return;
-  const instance = getQrInstance();
-  if (!instance) return;
-
-  btnScan.textContent = 'Đang mở camera...';
-  btnScan.disabled = true;
-
-  const formatsToSupport = [
-    Html5QrcodeSupportedFormats.QR_CODE,
-    Html5QrcodeSupportedFormats.EAN_13,
-    Html5QrcodeSupportedFormats.EAN_8,
-    Html5QrcodeSupportedFormats.CODE_128,
-    Html5QrcodeSupportedFormats.CODE_39,
-    Html5QrcodeSupportedFormats.UPC_A,
-    Html5QrcodeSupportedFormats.UPC_E
-  ];
-
-  instance
-    .start(
-      { facingMode: 'environment' },
-      {
-        fps: 30,
-        qrbox: (videoWidth) => ({ width: Math.floor(videoWidth * 0.92), height: 220 }),
-        formatsToSupport,
-        disableFlip: false
-      },
-      onScanSuccess,
-      () => {}
-    )
-    .then(() => {
-      isScanning = true;
-      btnScan.textContent = 'TẮT CAMERA';
-      btnScan.disabled = false;
-      btnScan.classList.add('scanning');
-
-      try {
-        const capabilities = instance.getRunningTrackCapabilities();
-        if (capabilities.torch && btnFlash) {
-          btnFlash.classList.remove('hidden');
-        }
-        if (capabilities.zoom && zoomControl && zoomSlider) {
-          zoomSlider.min = capabilities.zoom.min || 1;
-          zoomSlider.max = Math.min(capabilities.zoom.max || 5, 6);
-          zoomSlider.step = capabilities.zoom.step || 0.1;
-          zoomSlider.value = capabilities.zoom.min || 1;
-          if (zoomValueEl) zoomValueEl.textContent = `${Number(zoomSlider.value).toFixed(1)}x`;
-          zoomControl.classList.remove('hidden');
-        }
-      } catch (e) {}
-    })
-    .catch((err) => {
-      console.error('Lỗi camera:', err);
-      showToast('Không thể mở camera! Kiểm tra quyền hoặc HTTPS.', 3000);
-      btnScan.textContent = 'BẬT CAMERA QUÉT';
-      btnScan.disabled = false;
-    });
-}
-
-function stopScan() {
-  if (html5QrCode && isScanning) {
-    return html5QrCode
-      .stop()
-      .then(() => {
-        isScanning = false;
-        resetCameraControls();
-        btnScan.textContent = 'BẬT CAMERA QUÉT';
-        btnScan.classList.remove('scanning');
-      })
-      .catch((err) => console.error(err));
-  }
-  return Promise.resolve();
-}
-
-if (btnScan) {
-  btnScan.onclick = () => {
-    if (isScanning) stopScan();
-    else startScan();
-  };
-}
-
-if (btnFlash) {
-  btnFlash.onclick = () => {
-    if (!html5QrCode || !isScanning) return;
-    isFlashOn = !isFlashOn;
-    html5QrCode
-      .applyVideoConstraints({
-        advanced: [{ torch: isFlashOn }]
-      })
-      .then(() => {
-        btnFlash.textContent = isFlashOn ? '⚡ TẮT ĐÈN FLASH' : '⚡ BẬT ĐÈN FLASH';
-      })
-      .catch(() => {
-        isFlashOn = !isFlashOn;
-        showToast('Thiết bị không hỗ trợ đèn Flash');
-      });
-  };
-}
-
-if (zoomSlider) {
-  zoomSlider.oninput = () => {
-    const z = parseFloat(zoomSlider.value);
-    if (zoomValueEl) zoomValueEl.textContent = `${z.toFixed(1)}x`;
-    if (html5QrCode && isScanning) {
-      html5QrCode.applyVideoConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
-    }
-  };
-}
-
-// Quét mã từ ảnh trong thư viện
-if (btnScanFile && qrFileInput) {
-  btnScanFile.onclick = () => qrFileInput.click();
-  qrFileInput.onchange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const instance = getQrInstance();
-    if (!instance) return;
-
-    await stopScan();
-    try {
-      const decodedText = await instance.scanFile(file, false);
-      onScanSuccess(decodedText, null, true);
-    } catch (err) {
-      showToast('Không nhận diện được mã trong ảnh này!', 2500);
-    } finally {
-      qrFileInput.value = '';
-    }
-  };
-}
-
-// Chạm kết quả mới nhất để copy
-if (qrResultBox) {
-  qrResultBox.onclick = async () => {
-    const text = qrResultText.textContent;
-    if (!text || text === 'Chưa quét mã nào') return;
-    if (await copyToClipboard(text)) {
-      playBeep(1400, 0.07);
-      vibrateDevice(15);
-      showToast('Đã copy kết quả mới nhất!');
-    }
-  };
-}
-
-if (qrSearchInput) {
-  qrSearchInput.addEventListener('input', renderQrHistory);
-}
-
-if (btnCopyAllQr) {
-  btnCopyAllQr.onclick = async () => {
-    if (qrHistory.length === 0) {
-      showToast('Danh sách đang trống');
-      return;
-    }
-    const allText = qrHistory.map((item) => item.text).join('\n');
-    if (await copyToClipboard(allText)) {
-      playBeep(1400, 0.07);
-      vibrateDevice(15);
-      showToast(`Đã copy tất cả ${qrHistory.length} mã!`);
-    } else {
-      showToast('Không thể sao chép danh sách');
-    }
-  };
-}
-
-if (btnClearQr) {
-  btnClearQr.onclick = () => {
-    if (qrHistory.length === 0) return;
-    if (confirm('Bạn có chắc muốn xóa toàn bộ danh sách mã đã quét?')) {
-      qrHistory = [];
-      saveStorage('qrHistory', qrHistory);
-      if (qrSearchInput) qrSearchInput.value = '';
-      renderQrHistory();
-      qrResultText.textContent = 'Chưa quét mã nào';
-      showToast('Đã xóa toàn bộ lịch sử quét');
-    }
-  };
-}
-
 // ================= TÍNH NĂNG GIỮ MÀN HÌNH (WAKE LOCK) =================
 let wakeLock = null;
 const wakeLockIndicator = document.getElementById('wake-lock-indicator');
@@ -1352,7 +1008,6 @@ updateWakeLockStatus(false);
 initDiscountButtons();
 updateDisplay();
 renderPriceHistory();
-renderQrHistory();
 
 // Mặc định NSX là hôm nay để bấm preset tính ngay
 if (nsxInput && !nsxInput.value) {
