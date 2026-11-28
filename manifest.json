@@ -1,16 +1,24 @@
 {
-  "name": "Máy Tính Siêu Tốc",
+  "name": "Máy Tính Siêu Tốc - BHX",
   "short_name": "MT Siêu Tốc",
-  "description": "Ứng dụng tính giá tem và HSD nhanh chóng",
+  "description": "Ứng dụng tính giá tem, tính HSD & cận date, quét mã vạch nhanh cho Bách Hóa Xanh",
   "start_url": "./index.html",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#f4f5f9",
-  "theme_color": "#ffffff",
+  "theme_color": "#008b4b",
   "icons": [
     {
-      "src": "https://img.icons8.com/color/48/calculate.png",
+      "src": "./Icno-Bach-Hoa-Xanh-Tra-H.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./Icno-Bach-Hoa-Xanh-Tra-H.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }

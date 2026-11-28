@@ -5,18 +5,22 @@
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#008b4b" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Máy Tính Siêu Tốc</title>
+    <link rel="manifest" href="./manifest.json" />
     <link rel="stylesheet" href="style.css" />
     <link
       rel="shortcut icon"
       href="./8cd8f924-0e9f-4742-a7be-1e00c0710176.ico"
       type="image/x-icon" />
+    <link rel="apple-touch-icon" href="./Icno-Bach-Hoa-Xanh-Tra-H.png" />
   </head>
   <body>
     <!-- NÚT MENU TÍCH HỢP (Góc trái) -->
     <div id="fab-menu-container" class="fab-container">
-      <!-- Nút bấm chính -->
-      <button id="main-fab-btn" class="fab-btn">
+      <button id="main-fab-btn" class="fab-btn" aria-label="Menu cài đặt">
         <svg
           width="22"
           height="22"
@@ -36,8 +40,12 @@
 
       <!-- Danh sách chức năng thả xuống -->
       <div id="fab-dropdown" class="fab-dropdown hidden">
-        <button class="fab-menu-item" id="menu-add-discount">⚙️ Thêm mức giảm (%)</button>
+        <button class="fab-menu-item" id="menu-add-discount">⚙️ Quản lý mức giảm (%)</button>
         <button class="fab-menu-item" id="menu-toggle-scroll">🔓 Khóa cuộn trang: TẮT</button>
+        <button class="fab-menu-item" id="menu-auto-reset">⏱️ Tự xóa số: 1.0s</button>
+        <button class="fab-menu-item" id="menu-toggle-sound">🔊 Âm thanh &amp; Rung: BẬT</button>
+        <button class="fab-menu-item" id="menu-toggle-theme">🌙 Chế độ tối: TẮT</button>
+        <button class="fab-menu-item" id="menu-wake-lock">💡 Giữ sáng: ĐANG TẮT</button>
       </div>
     </div>
 
@@ -57,8 +65,18 @@
       <!-- ================= TAB 1: TÍNH GIÁ TEM ================= -->
       <div id="tab-gia" class="tab-content active">
         <div class="result-card">
-          <div class="card-title">GIÁ GHI TEM</div>
-          <div class="main-price" id="gia-ghi-tem">0</div>
+          <div class="card-header-row">
+            <div class="card-title">GIÁ GHI TEM</div>
+            <span id="active-discount-badge" class="discount-badge hidden"></span>
+          </div>
+          <div
+            class="main-price"
+            id="gia-ghi-tem"
+            role="button"
+            tabindex="0"
+            title="Chạm để sao chép giá">
+            0
+          </div>
           <div class="details-box">
             <div class="detail-row">
               <span>Giá gốc:</span>
@@ -69,6 +87,17 @@
               <span id="chua-lam-tron" class="pink-text">0 đ</span>
             </div>
           </div>
+        </div>
+
+        <!-- Lịch sử tính nhanh gần đây -->
+        <div id="price-history-strip" class="price-history-strip hidden">
+          <div id="price-history-items" class="price-history-items"></div>
+          <button
+            id="btn-clear-price-history"
+            class="btn-clear-mini"
+            title="Xóa lịch sử tính nhanh">
+            ×
+          </button>
         </div>
 
         <div class="discount-container" id="button-container"></div>
@@ -88,7 +117,7 @@
 
           <button class="key btn-clear" data-key="C">C</button>
           <button class="key" data-key="0">0</button>
-          <button class="key btn-back" data-key="BACK">
+          <button class="key btn-back" data-key="BACK" aria-label="Xóa một số">
             <svg
               width="32"
               height="32"
@@ -104,55 +133,147 @@
 
       <!-- ================= TAB 2: TÍNH NGÀY SỬ DỤNG ================= -->
       <div id="tab-hsd" class="tab-content">
-        <div class="result-card">
-          <div class="card-title">NGÀY HẾT HẠN</div>
-          <div class="main-price hsd-color" id="ket-qua-hsd">--/--/----</div>
-          <div class="details-box">
-            <div class="detail-row">
-              <span>Ngày SX:</span>
-              <span id="hsd-nsx-lbl">...</span>
+        <!-- Chuyển chế độ phụ -->
+        <div class="sub-tabs">
+          <button class="sub-tab-btn active" data-hsd-mode="calc">Tính ngày HSD</button>
+          <button class="sub-tab-btn" data-hsd-mode="check">Kiểm tra cận Date</button>
+        </div>
+
+        <!-- CHẾ ĐỘ 2.1: TÍNH NGÀY HẾT HẠN TỪ NSX -->
+        <div id="hsd-mode-calc" class="hsd-mode-panel active">
+          <div class="result-card">
+            <div class="card-title">NGÀY HẾT HẠN</div>
+            <div class="main-price hsd-color" id="ket-qua-hsd">--/--/----</div>
+            <div id="hsd-status-badge" class="status-pill hidden"></div>
+            <div class="details-box">
+              <div class="detail-row">
+                <span>Ngày SX:</span>
+                <span id="hsd-nsx-lbl">...</span>
+              </div>
+              <div class="detail-row">
+                <span>Thời hạn:</span>
+                <span id="hsd-thoihan-lbl">...</span>
+              </div>
             </div>
-            <div class="detail-row">
-              <span>Thời hạn:</span>
-              <span id="hsd-thoihan-lbl">...</span>
+          </div>
+
+          <div class="hsd-form">
+            <div class="form-group">
+              <div class="label-row">
+                <label for="nsx-input">Ngày sản xuất:</label>
+                <div class="quick-date-btns">
+                  <button type="button" class="chip-btn" id="btn-nsx-yesterday">Hôm qua</button>
+                  <button type="button" class="chip-btn" id="btn-nsx-today">Hôm nay</button>
+                </div>
+              </div>
+              <input type="date" id="nsx-input" class="hsd-input" />
+            </div>
+
+            <div class="form-group">
+              <label for="songay-input">Thời hạn sử dụng:</label>
+              <div class="duration-row">
+                <input
+                  type="number"
+                  id="songay-input"
+                  placeholder="Ví dụ: 30"
+                  class="hsd-input"
+                  min="1"
+                  inputmode="numeric" />
+                <div class="unit-toggle" id="hsd-unit-toggle">
+                  <button type="button" class="unit-btn active" data-unit="day">Ngày</button>
+                  <button type="button" class="unit-btn" data-unit="month">Tháng</button>
+                  <button type="button" class="unit-btn" data-unit="year">Năm</button>
+                </div>
+              </div>
+              <div class="preset-chips" id="hsd-presets">
+                <button type="button" class="chip-btn" data-val="3" data-unit="day">3 ngày</button>
+                <button type="button" class="chip-btn" data-val="7" data-unit="day">7 ngày</button>
+                <button type="button" class="chip-btn" data-val="15" data-unit="day">
+                  15 ngày
+                </button>
+                <button type="button" class="chip-btn" data-val="30" data-unit="day">
+                  30 ngày
+                </button>
+                <button type="button" class="chip-btn" data-val="3" data-unit="month">
+                  3 tháng
+                </button>
+                <button type="button" class="chip-btn" data-val="6" data-unit="month">
+                  6 tháng
+                </button>
+                <button type="button" class="chip-btn" data-val="12" data-unit="month">
+                  12 tháng
+                </button>
+              </div>
+            </div>
+
+            <div class="checkbox-group">
+              <label class="checkbox-label">
+                <input type="checkbox" id="tinh-ngay-sx" checked />
+                <span
+                  >Tính luôn ngày sản xuất <br /><span class="note"
+                    >(Ngày SX là ngày thứ 1)</span
+                  ></span
+                >
+              </label>
+
+              <label class="checkbox-label">
+                <input type="checkbox" id="lich-thuc-te" checked />
+                <span
+                  >Tính lịch thực tế (Có 31, 29) <br /><span class="note"
+                    >(Bỏ tích: Mọi tháng đều tính là 30 ngày)</span
+                  ></span
+                >
+              </label>
             </div>
           </div>
         </div>
 
-        <div class="hsd-form">
-          <div class="form-group">
-            <label>Ngày sản xuất:</label>
-            <input type="date" id="nsx-input" class="hsd-input" />
+        <!-- CHẾ ĐỘ 2.2: KIỂM TRA CẬN DATE & % HSD CÒN LẠI -->
+        <div id="hsd-mode-check" class="hsd-mode-panel">
+          <div class="result-card">
+            <div class="card-title">THỜI GIAN CÒN LẠI</div>
+            <div class="main-price hsd-color" id="check-days-left">-- ngày</div>
+            <div id="check-status-badge" class="status-pill hidden"></div>
+
+            <div id="check-percent-wrap" class="percent-wrap hidden">
+              <div class="percent-header">
+                <span>% HSD còn lại</span>
+                <strong id="check-percent-text">0%</strong>
+              </div>
+              <div class="progress-track">
+                <div id="check-progress-bar" class="progress-bar"></div>
+              </div>
+            </div>
+
+            <div class="details-box">
+              <div class="detail-row">
+                <span>Ngày hết hạn:</span>
+                <span id="check-hsd-lbl">...</span>
+              </div>
+              <div class="detail-row">
+                <span>Tổng thời hạn:</span>
+                <span id="check-total-lbl">...</span>
+              </div>
+              <div class="detail-row">
+                <span>Đã trôi qua:</span>
+                <span id="check-used-lbl">...</span>
+              </div>
+            </div>
           </div>
 
-          <div class="form-group">
-            <label>Số ngày HSD:</label>
-            <input
-              type="number"
-              id="songay-input"
-              placeholder="Ví dụ: 30"
-              class="hsd-input"
-              min="1" />
-          </div>
+          <div class="hsd-form">
+            <div class="form-group">
+              <label for="check-hsd-input">Ngày hết hạn (HSD trên bao bì):</label>
+              <input type="date" id="check-hsd-input" class="hsd-input" />
+            </div>
 
-          <div class="checkbox-group">
-            <label class="checkbox-label">
-              <input type="checkbox" id="tinh-ngay-sx" checked />
-              <span
-                >Tính luôn ngày sản xuất <br /><span class="note"
-                  >(Ngày SX là ngày thứ 1)</span
-                ></span
-              >
-            </label>
-
-            <label class="checkbox-label">
-              <input type="checkbox" id="lich-thuc-te" checked />
-              <span
-                >Tính lịch thực tế (Có 31, 29) <br /><span class="note"
-                  >(Bỏ tích: Mọi tháng đều tính là 30 ngày)</span
-                ></span
-              >
-            </label>
+            <div class="form-group">
+              <div class="label-row">
+                <label for="check-nsx-input">Ngày sản xuất (tùy chọn tính %):</label>
+                <button type="button" class="chip-btn" id="btn-clear-check-nsx">Xóa</button>
+              </div>
+              <input type="date" id="check-nsx-input" class="hsd-input" />
+            </div>
           </div>
         </div>
       </div>
@@ -160,46 +281,83 @@
       <!-- ================= TAB 3: QUÉT MÃ QR & BARCODE ================= -->
       <div id="tab-qr" class="tab-content">
         <div class="result-card">
-          <div class="card-title">MÁY QUÉT MÃ VẠCH & QR</div>
-          <div
-            id="qr-reader"
-            style="width: 100%; border-radius: 12px; overflow: hidden; margin-bottom: 15px"></div>
+          <div class="card-title">MÁY QUÉT MÃ VẠCH &amp; QR</div>
+          <div class="qr-reader-wrap">
+            <div id="qr-reader"></div>
+            <div id="qr-scan-flash" class="qr-scan-flash"></div>
+          </div>
+
+          <div id="zoom-control" class="zoom-control hidden">
+            <span>🔍 Zoom: <strong id="zoom-value">1.0x</strong></span>
+            <input type="range" id="zoom-slider" min="1" max="5" step="0.1" value="1" />
+          </div>
 
           <button id="btn-scan" class="action-btn">BẬT CAMERA QUÉT</button>
-          <button
-            id="btn-flash"
-            class="action-btn"
-            style="display: none; background: #ff9800; margin-top: 5px">
-            ⚡ BẬT ĐÈN FLASH
-          </button>
 
-          <div class="qr-result-box">
-            <span style="font-size: 13px; color: #8c8c93">Kết quả quét mới nhất:</span>
+          <div class="qr-action-row">
+            <button id="btn-flash" class="action-btn btn-secondary hidden">⚡ BẬT ĐÈN FLASH</button>
+            <button id="btn-scan-file" class="action-btn btn-outline">🖼️ QUÉT TỪ ẢNH</button>
+            <input type="file" id="qr-file-input" accept="image/*" class="hidden" />
+          </div>
+
+          <label class="checkbox-label qr-auto-copy-label">
+            <input type="checkbox" id="chk-auto-copy" />
+            <span>Tự động sao chép ngay khi quét</span>
+          </label>
+
+          <div
+            class="qr-result-box"
+            id="qr-result-box"
+            role="button"
+            tabindex="0"
+            title="Chạm để sao chép">
+            <span class="qr-result-caption">Kết quả quét mới nhất (Chạm để copy):</span>
             <div id="qr-result-text" class="qr-text">Chưa quét mã nào</div>
           </div>
         </div>
 
         <div class="qr-history">
           <div class="history-header">
-            <h4>Lịch sử đã quét</h4>
-            <button id="btn-clear-qr" class="btn-clear-history">Xóa danh sách</button>
+            <h4>Lịch sử (<span id="qr-count">0</span>)</h4>
+            <div class="history-actions">
+              <button id="btn-copy-all-qr" class="btn-clear-history">Copy tất cả</button>
+              <button id="btn-clear-qr" class="btn-clear-history btn-danger-soft">Xóa</button>
+            </div>
           </div>
+          <input
+            type="search"
+            id="qr-search-input"
+            class="qr-search-input hidden"
+            placeholder="Tìm mã đã quét..." />
           <ul id="qr-history-list" class="history-list"></ul>
         </div>
       </div>
     </div>
 
-    <!-- Modal Thêm Khuyến Mãi -->
+    <!-- Modal Quản Lý Mức Giảm -->
     <div id="settings-modal" class="modal hidden">
       <div class="modal-content">
-        <h3>Thêm mức giảm</h3>
-        <input type="number" id="new-discount-input" placeholder="Nhập số % (VD: 15)" />
-        <div class="modal-actions">
-          <button id="btn-cancel-modal" class="btn-cancel">Hủy</button>
+        <h3>Quản lý mức giảm (%)</h3>
+        <div class="modal-add-row">
+          <input
+            type="number"
+            id="new-discount-input"
+            placeholder="Nhập % (1-99)"
+            min="1"
+            max="99"
+            inputmode="numeric" />
           <button id="btn-add-modal" class="btn-add">Thêm</button>
+        </div>
+        <div id="modal-discount-list" class="modal-discount-list"></div>
+        <div class="modal-actions">
+          <button id="btn-reset-discounts" class="btn-cancel">Mặc định</button>
+          <button id="btn-cancel-modal" class="btn-add">Đóng</button>
         </div>
       </div>
     </div>
+
+    <!-- Thông báo nổi (Toast) -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
     <!-- Thư viện HTML5-QRCode -->
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
