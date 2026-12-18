@@ -1,0 +1,58 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'CalcBHX-iOS/**'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build Unsigned IPA (iPhone)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build CalcBHX (Release - iOS)
+        run: |
+          xcodebuild \
+            -project CalcBHX-iOS/CalcBHX.xcodeproj \
+            -scheme CalcBHX \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ENTITLEMENTS="" \
+            build
+
+      - name: Package Unsigned IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/CalcBHX.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: $APP_PATH not found"
+            exit 1
+          fi
+          rm -rf Payload CalcBHX-iOS.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/CalcBHX.app
+          rm -rf Payload/CalcBHX.app/_CodeSignature
+          zip -r -q CalcBHX-iOS.ipa Payload
+          ls -lh CalcBHX-iOS.ipa
+
+      - name: Upload CalcBHX-iOS.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalcBHX-iOS-IPA
+          path: CalcBHX-iOS.ipa
+          retention-days: 30

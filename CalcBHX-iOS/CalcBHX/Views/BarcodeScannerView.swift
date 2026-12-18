@@ -1,0 +1,640 @@
+import AVFoundation
+import PhotosUI
+import SwiftUI
+import UIKit
+
+struct BarcodeScannerView: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var store: BarcodeStore
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
+
+    let isTabActive: Bool
+    let onToast: (String) -> Void
+
+    @StateObject private var scanner = BarcodeScannerEngine()
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var showClearConfirm: Bool = false
+
+    private var green: Color { BHXTheme.primaryGreen(for: colorScheme) }
+    private let zoomPresets: [CGFloat] = [1.0, 1.5, 2.0, 3.0]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            // Khung camera quét 4K + Vision AI + CoreImage khử mờ
+            cameraCard
+                .padding(.horizontal, 14)
+
+            // Danh sách mã vạch đã lưu với nút Copy -> Check Xanh Dương
+            savedListCard
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+        }
+        .onAppear {
+            scanner.setBlurryBoost(settings.blurryBoostEnabled)
+            scanner.onBarcodeDetected = { event in
+                FeedbackManager.shared.scanSuccess(enabled: settings.soundEnabled)
+                let saved = store.recordScan(
+                    code: event.code,
+                    symbology: event.symbology,
+                    viaEnhancement: event.viaEnhancement,
+                    autoCopy: settings.autoCopyOnScan
+                )
+                if settings.autoCopyOnScan {
+                    onToast("Đã quét & copy: \(saved.code)")
+                } else if event.viaEnhancement {
+                    onToast("Khử mờ AI thành công: \(saved.code)")
+                } else {
+                    onToast("Đã quét: \(saved.code)")
+                }
+            }
+            if isTabActive {
+                scanner.checkPermissionAndStart()
+            }
+        }
+        .onDisappear {
+            scanner.stopSession()
+        }
+        .onChange(of: isTabActive) { _, active in
+            if active {
+                scanner.checkPermissionAndStart()
+            } else {
+                scanner.stopSession()
+            }
+        }
+        .onChange(of: settings.blurryBoostEnabled) { _, enabled in
+            scanner.setBlurryBoost(enabled)
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let uiImage = UIImage(data: data) {
+                    scanner.scanStaticImage(uiImage) { event in
+                        if let event {
+                            FeedbackManager.shared.scanSuccess(enabled: settings.soundEnabled)
+                            store.recordScan(
+                                code: event.code,
+                                symbology: event.symbology,
+                                viaEnhancement: event.viaEnhancement,
+                                autoCopy: settings.autoCopyOnScan
+                            )
+                            onToast("Đã nhận diện từ ảnh: \(event.code)")
+                        } else {
+                            onToast("Không tìm thấy mã vạch trong ảnh này")
+                        }
+                    }
+                }
+                selectedPhotoItem = nil
+            }
+        }
+        .alert("Xóa toàn bộ mã đã lưu?", isPresented: $showClearConfirm) {
+            Button("Hủy", role: .cancel) {}
+            Button("Xóa tất cả", role: .destructive) {
+                store.clearAll()
+                onToast("Đã xóa toàn bộ danh sách")
+            }
+        } message: {
+            Text("Hành động này sẽ xóa toàn bộ \(store.items.count) mã vạch đã lưu trong máy.")
+        }
+    }
+
+    // MARK: - Khung Camera 4K & Công Cụ Phần Cứng iPhone 13
+
+    private var cameraCard: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                if scanner.authorizationStatus == .authorized {
+                    CameraPreviewView(
+                        session: scanner.session,
+                        onTapFocus: { devicePt, viewPt in
+                            FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                            scanner.focusAt(devicePoint: devicePt, viewPoint: viewPt)
+                        },
+                        onPinchZoom: { factor in
+                            scanner.setZoom(factor)
+                        },
+                        currentZoom: { scanner.zoomFactor }
+                    )
+
+                    // Khung ngắm mã vạch tối ưu cho vùng ROI trung tâm
+                    scannerOverlay
+
+                    // Hiệu ứng chớp xanh khi bắt dính mã
+                    if scanner.lastFlashSuccess {
+                        Color.green.opacity(0.35)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+
+                    // Vòng tròn báo điểm chạm lấy nét
+                    if let pt = scanner.focusIndicatorPoint {
+                        Circle()
+                            .stroke(BHXTheme.amber, lineWidth: 2)
+                            .frame(width: 56, height: 56)
+                            .position(pt)
+                            .allowsHitTesting(false)
+                    }
+
+                    // Lớp phủ khi tạm dừng quét
+                    if scanner.isPaused {
+                        ZStack {
+                            Color.black.opacity(0.55)
+                            VStack(spacing: 8) {
+                                Image(systemName: "pause.circle.fill")
+                                    .font(.system(size: 36))
+                                    .foregroundStyle(.white)
+                                Text("Đã tạm dừng quét")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    }
+                } else {
+                    cameraPermissionPlaceholder
+                }
+
+                // Thanh trạng thái phía trên camera
+                VStack {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(scanner.isRunning && !scanner.isPaused ? Color.green : BHXTheme.orange)
+                                .frame(width: 7, height: 7)
+                            Text(scanner.activeResolutionLabel)
+                                .font(.system(size: 11, weight: .heavy))
+                            if scanner.blurryBoostEnabled {
+                                Text("· Khử mờ")
+                                    .font(.system(size: 11, weight: .heavy))
+                                    .foregroundStyle(BHXTheme.amber)
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.62))
+                        .clipShape(Capsule())
+
+                        Spacer()
+
+                        Button {
+                            FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                            scanner.setPaused(!scanner.isPaused)
+                        } label: {
+                            Label(
+                                scanner.isPaused ? "Tiếp tục" : "Tạm dừng",
+                                systemImage: scanner.isPaused ? "play.fill" : "pause.fill"
+                            )
+                            .font(.system(size: 11.5, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(scanner.isPaused ? BHXTheme.green : Color.black.opacity(0.55))
+                            .clipShape(Capsule())
+                        }
+                    }
+                    .padding(10)
+
+                    Spacer()
+
+                    // Thanh chọn nhanh mức Zoom (điểm ngọt 1.5x cho iPhone 13)
+                    if scanner.authorizationStatus == .authorized {
+                        HStack(spacing: 6) {
+                            ForEach(zoomPresets, id: \.self) { level in
+                                let isSelected = abs(scanner.zoomFactor - level) < 0.2
+                                Button {
+                                    FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                                    scanner.setZoom(level)
+                                } label: {
+                                    Text(level == 1.5 ? "1.5×" : "\(Int(level))×")
+                                        .font(.system(size: 11.5, weight: .black))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isSelected ? Color.black : Color.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(isSelected ? BHXTheme.amber : Color.black.opacity(0.55))
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                }
+            }
+            .frame(height: 220)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(BHXTheme.borderColor(for: colorScheme), lineWidth: 1)
+            )
+
+            // Thanh công cụ xử lý mã mờ / chói sáng / đèn Flash / chọn ảnh
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    if scanner.hasTorch {
+                        toolPill(
+                            title: scanner.torchLevel.label,
+                            icon: scanner.torchLevel == .off ? "flashlight.off.fill" : "flashlight.on.fill",
+                            active: scanner.torchLevel != .off,
+                            activeColor: BHXTheme.amber
+                        ) {
+                            FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                            scanner.cycleTorch()
+                        }
+                    }
+
+                    toolPill(
+                        title: "Khử mờ AI",
+                        icon: "wand.and.stars",
+                        active: settings.blurryBoostEnabled,
+                        activeColor: green
+                    ) {
+                        FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                        settings.blurryBoostEnabled.toggle()
+                        onToast(settings.blurryBoostEnabled ? "Bật tăng cường quét mã mờ" : "Tắt tăng cường mã mờ")
+                    }
+
+                    toolPill(
+                        title: "Chống chói",
+                        icon: "sun.min.fill",
+                        active: scanner.antiGlareEnabled,
+                        activeColor: BHXTheme.orange
+                    ) {
+                        FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                        scanner.toggleAntiGlare()
+                    }
+
+                    toolPill(
+                        title: "Nét tay",
+                        icon: "camera.metering.center.weighted",
+                        active: scanner.manualFocusEnabled,
+                        activeColor: BHXTheme.copiedBlue
+                    ) {
+                        FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                        scanner.toggleManualFocus()
+                    }
+
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "photo.on.rectangle")
+                                .font(.system(size: 12, weight: .bold))
+                            Text("Quét ảnh")
+                                .font(.system(size: 12, weight: .heavy))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(BHXTheme.subtleBackground(for: colorScheme))
+                        .foregroundStyle(.primary)
+                        .clipShape(Capsule())
+                    }
+                }
+            }
+
+            // Thanh trượt chỉnh nét thủ công (khi bật Nét tay cho mã siêu gần / siêu mờ)
+            if scanner.manualFocusEnabled {
+                HStack(spacing: 10) {
+                    Text("Gần")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { scanner.manualLensPosition },
+                            set: { scanner.setManualLensPosition($0) }
+                        ),
+                        in: 0.0...1.0
+                    )
+                    .tint(BHXTheme.copiedBlue)
+                    Text("Xa")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(BHXTheme.subtleBackground(for: colorScheme))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(BHXTheme.cardBackground(for: colorScheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(BHXTheme.borderColor(for: colorScheme), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.05), radius: 10, y: 4)
+        )
+    }
+
+    private var scannerOverlay: some View {
+        GeometryReader { geo in
+            let boxWidth = geo.size.width * 0.84
+            let boxHeight: CGFloat = 104
+
+            ZStack {
+                // Khung ngắm bo góc nổi bật
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(
+                        scanner.lastFlashSuccess ? Color.green : Color.white.opacity(0.88),
+                        lineWidth: 2.2
+                    )
+                    .frame(width: boxWidth, height: boxHeight)
+                    .overlay(
+                        Rectangle()
+                            .fill(BHXTheme.greenBright.opacity(0.85))
+                            .frame(width: boxWidth - 16, height: 2)
+                            .shadow(color: BHXTheme.greenBright, radius: 4)
+                    )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var cameraPermissionPlaceholder: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 30))
+                .foregroundStyle(.secondary)
+            Text(scanner.errorMessage ?? "Cần quyền Camera để quét mã vạch")
+                .font(.system(size: 13.5, weight: .bold))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+
+            if scanner.authorizationStatus == .denied || scanner.authorizationStatus == .restricted {
+                Button("Mở Cài Đặt iPhone") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }
+                .font(.system(size: 13, weight: .bold))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(green)
+                .foregroundStyle(.white)
+                .clipShape(Capsule())
+            } else {
+                Button("Cấp quyền Camera") {
+                    scanner.checkPermissionAndStart()
+                }
+                .font(.system(size: 13, weight: .bold))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(green)
+                .foregroundStyle(.white)
+                .clipShape(Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(BHXTheme.subtleBackground(for: colorScheme))
+    }
+
+    // MARK: - Danh Sách Mã Đã Quét + Nút Copy Check Xanh Dương
+
+    private var savedListCard: some View {
+        VStack(spacing: 10) {
+            // Header danh sách
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("Đã lưu (\(store.items.count))")
+                        .font(.system(size: 15, weight: .heavy))
+
+                    if store.copiedCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("\(store.copiedCount)")
+                                .font(.system(size: 11.5, weight: .heavy))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(BHXTheme.copiedBlue)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(BHXTheme.copiedBlue.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+                }
+
+                Spacer()
+
+                if !store.items.isEmpty {
+                    Button {
+                        let copied = store.copyAll(soundEnabled: settings.soundEnabled)
+                        if copied > 0 {
+                            onToast("Đã copy tất cả \(copied) mã!")
+                        }
+                    } label: {
+                        Text("Copy hết")
+                            .font(.system(size: 12, weight: .heavy))
+                            .foregroundStyle(BHXTheme.copiedBlue)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(BHXTheme.copiedBlue.opacity(0.13))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+
+                    Button {
+                        showClearConfirm = true
+                    } label: {
+                        Text("Xóa")
+                            .font(.system(size: 12, weight: .heavy))
+                            .foregroundStyle(BHXTheme.red)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(BHXTheme.red.opacity(0.13))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+
+            // Ô tìm kiếm nhanh khi có từ 2 mã trở lên
+            if store.items.count >= 2 {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("Tìm mã đã quét...", text: $store.searchText)
+                        .font(.system(size: 14, weight: .medium))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !store.searchText.isEmpty {
+                        Button {
+                            store.searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(BHXTheme.subtleBackground(for: colorScheme))
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+
+            // Danh sách từng mã đã lưu
+            if store.filteredItems.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "barcode.viewfinder")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.secondary.opacity(0.6))
+                    Text(store.searchText.isEmpty ? "Đưa mã vạch vào khung để quét & tự động lưu" : "Không tìm thấy mã phù hợp")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.vertical, 20)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(store.filteredItems) { item in
+                            barcodeRow(item)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(BHXTheme.cardBackground(for: colorScheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(BHXTheme.borderColor(for: colorScheme), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.05), radius: 10, y: 4)
+        )
+    }
+
+    // MARK: - Hàng Mã Đã Lưu (Nút Copy -> Check Xanh Dương #007AFF)
+
+    private func barcodeRow(_ item: ScannedBarcode) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(item.symbology)
+                        .font(.system(size: 10.5, weight: .heavy))
+                        .foregroundStyle(green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(green.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+                    if item.scanCount > 1 {
+                        Text("×\(item.scanCount)")
+                            .font(.system(size: 10.5, weight: .heavy))
+                            .foregroundStyle(BHXTheme.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(BHXTheme.orange.opacity(0.16))
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+
+                    if item.decodedViaEnhancement {
+                        Text("AI")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundStyle(.purple)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.purple.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+
+                    Text(item.formattedTime)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Text(item.code)
+                    .font(.system(size: 16, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+            }
+
+            Spacer(minLength: 4)
+
+            // NÚT COPY: Chưa copy -> nút Copy; Đã bấm copy -> CHECK XANH DƯƠNG nổi bật!
+            Button {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                    store.copyItem(item, soundEnabled: settings.soundEnabled)
+                }
+                onToast("Đã copy: \(item.code)")
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: item.isCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                        .font(.system(size: 15, weight: .bold))
+                    Text(item.isCopied ? "Đã copy" : "Copy")
+                        .font(.system(size: 12.5, weight: .heavy))
+                }
+                .foregroundStyle(item.isCopied ? Color.white : BHXTheme.copiedBlue)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(item.isCopied ? BHXTheme.copiedBlue : BHXTheme.copiedBlue.opacity(0.13))
+                )
+            }
+            .buttonStyle(TactilePressStyle())
+
+            // Nút xóa từng dòng
+            Button {
+                FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                withAnimation {
+                    store.deleteItem(item)
+                }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(BHXTheme.red)
+                    .frame(width: 32, height: 34)
+                    .background(BHXTheme.red.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(TactilePressStyle())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(
+                    item.isCopied
+                        ? BHXTheme.copiedBlue.opacity(colorScheme == .dark ? 0.16 : 0.08)
+                        : BHXTheme.subtleBackground(for: colorScheme)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(
+                    item.isCopied ? BHXTheme.copiedBlue.opacity(0.55) : Color.clear,
+                    lineWidth: 1.5
+                )
+        )
+    }
+
+    private func toolPill(
+        title: String,
+        icon: String,
+        active: Bool,
+        activeColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .bold))
+                Text(title)
+                    .font(.system(size: 12, weight: .heavy))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(active ? activeColor : BHXTheme.subtleBackground(for: colorScheme))
+            .foregroundStyle(active ? Color.white : Color.primary)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(TactilePressStyle())
+    }
+}
