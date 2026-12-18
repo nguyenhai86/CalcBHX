@@ -25,6 +25,22 @@ enum AutoResetDuration: Double, CaseIterable, Identifiable {
     }
 }
 
+enum ScanFilterMode: String, CaseIterable, Identifiable, Sendable {
+    case barcode = "Barcode"
+    case qr = "QR"
+    case both = "Cả hai"
+
+    var id: String { rawValue }
+
+    var iconName: String {
+        switch self {
+        case .barcode: return "barcode"
+        case .qr: return "qrcode"
+        case .both: return "viewfinder"
+        }
+    }
+}
+
 @MainActor
 final class AppSettings: ObservableObject {
     static let defaultDiscountRates: [Int] = [20, 25, 30, 33, 40, 50]
@@ -37,6 +53,8 @@ final class AppSettings: ObservableObject {
         static let keepScreenAwake = "bhx_ios_keep_screen_awake"
         static let autoCopyScan = "bhx_ios_auto_copy_scan"
         static let blurryBoost = "bhx_ios_blurry_boost"
+        static let scanFilterMode = "bhx_ios_scan_filter_mode"
+        static let singleShotScan = "bhx_ios_single_shot_scan"
     }
 
     @Published var discountRates: [Int] {
@@ -68,6 +86,14 @@ final class AppSettings: ObservableObject {
 
     @Published var blurryBoostEnabled: Bool {
         didSet { UserDefaults.standard.set(blurryBoostEnabled, forKey: Keys.blurryBoost) }
+    }
+
+    @Published var scanFilterMode: ScanFilterMode {
+        didSet { UserDefaults.standard.set(scanFilterMode.rawValue, forKey: Keys.scanFilterMode) }
+    }
+
+    @Published var singleShotScan: Bool {
+        didSet { UserDefaults.standard.set(singleShotScan, forKey: Keys.singleShotScan) }
     }
 
     @Published var isCompactFocusMode: Bool = false
@@ -108,6 +134,21 @@ final class AppSettings: ObservableObject {
             self.blurryBoostEnabled = defaults.bool(forKey: Keys.blurryBoost)
         } else {
             self.blurryBoostEnabled = true
+        }
+
+        if let savedMode = defaults.string(forKey: Keys.scanFilterMode),
+           let mode = ScanFilterMode(rawValue: savedMode) {
+            self.scanFilterMode = mode
+        } else {
+            // Mặc định chỉ quét Barcode
+            self.scanFilterMode = .barcode
+        }
+
+        if defaults.object(forKey: Keys.singleShotScan) != nil {
+            self.singleShotScan = defaults.bool(forKey: Keys.singleShotScan)
+        } else {
+            // Mặc định quét 1 lần rồi tự khóa để tránh quét lặp liên tục
+            self.singleShotScan = true
         }
 
         applyIdleTimer()

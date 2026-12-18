@@ -289,6 +289,22 @@ private struct SettingsSheetView: View {
                 }
 
                 Section("Quét mã vạch (iPhone 13)") {
+                    Picker("Loại mã quét", selection: $settings.scanFilterMode) {
+                        ForEach(ScanFilterMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+
+                    Toggle(isOn: $settings.singleShotScan) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Quét 1 lần rồi dừng", systemImage: "1.circle.fill")
+                            Text("Mỗi sản phẩm chỉ quét 1 lần, chạm camera để quét tiếp")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(BHXTheme.green)
+
                     Toggle(isOn: $settings.blurryBoostEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
                             Label("Tăng cường quét mã mờ (AI + GPU)", systemImage: "wand.and.stars")

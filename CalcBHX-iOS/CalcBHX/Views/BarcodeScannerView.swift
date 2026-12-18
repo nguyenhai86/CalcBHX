@@ -31,6 +31,8 @@ struct BarcodeScannerView: View {
                 .padding(.bottom, 10)
         }
         .onAppear {
+            scanner.setScanMode(settings.scanFilterMode)
+            scanner.setSingleShot(settings.singleShotScan)
             scanner.setBlurryBoost(settings.blurryBoostEnabled)
             scanner.onBarcodeDetected = { event in
                 FeedbackManager.shared.scanSuccess(enabled: settings.soundEnabled)
@@ -57,6 +59,8 @@ struct BarcodeScannerView: View {
         }
         .onChange(of: isTabActive) { _, active in
             if active {
+                scanner.setScanMode(settings.scanFilterMode)
+                scanner.setSingleShot(settings.singleShotScan)
                 scanner.checkPermissionAndStart()
             } else {
                 scanner.stopSession()
@@ -64,6 +68,12 @@ struct BarcodeScannerView: View {
         }
         .onChange(of: settings.blurryBoostEnabled) { _, enabled in
             scanner.setBlurryBoost(enabled)
+        }
+        .onChange(of: settings.scanFilterMode) { _, mode in
+            scanner.setScanMode(mode)
+        }
+        .onChange(of: settings.singleShotScan) { _, singleShot in
+            scanner.setSingleShot(singleShot)
         }
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
@@ -103,6 +113,40 @@ struct BarcodeScannerView: View {
 
     private var cameraCard: some View {
         VStack(spacing: 10) {
+            // Chọn loại mã cần quét: Chỉ Barcode (mặc định) / Chỉ QR / Cả hai
+            HStack(spacing: 4) {
+                ForEach(ScanFilterMode.allCases) { mode in
+                    let isSelected = settings.scanFilterMode == mode
+                    Button {
+                        guard settings.scanFilterMode != mode else { return }
+                        FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                            settings.scanFilterMode = mode
+                        }
+                        onToast("Chế độ quét: \(mode.rawValue)")
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: mode.iconName)
+                                .font(.system(size: 12, weight: .bold))
+                            Text(mode.rawValue)
+                                .font(.system(size: 12.5, weight: .heavy))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isSelected ? green : Color.clear)
+                        )
+                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                    }
+                }
+            }
+            .padding(3)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(BHXTheme.subtleBackground(for: colorScheme))
+            )
+
             ZStack {
                 if scanner.authorizationStatus == .authorized {
                     CameraPreviewView(
@@ -136,19 +180,43 @@ struct BarcodeScannerView: View {
                             .allowsHitTesting(false)
                     }
 
-                    // Lớp phủ khi tạm dừng quét
+                    // Lớp phủ khi đã quét xong 1 mã hoặc tạm dừng -> chạm bất kỳ đâu để quét mã tiếp
                     if scanner.isPaused {
-                        ZStack {
-                            Color.black.opacity(0.55)
-                            VStack(spacing: 8) {
-                                Image(systemName: "pause.circle.fill")
-                                    .font(.system(size: 36))
-                                    .foregroundStyle(.white)
-                                Text("Đã tạm dừng quét")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(.white)
+                        Button {
+                            FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                            scanner.resumeForNextScan()
+                        } label: {
+                            ZStack {
+                                Color.black.opacity(0.62)
+                                VStack(spacing: 8) {
+                                    if let code = scanner.lastCapturedCode {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 34))
+                                            .foregroundStyle(BHXTheme.greenBright)
+                                        Text(code)
+                                            .font(.system(size: 15, weight: .heavy, design: .monospaced))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 12)
+                                        Text("Chạm vào đây để quét sản phẩm tiếp")
+                                            .font(.system(size: 12.5, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 6)
+                                            .background(BHXTheme.green)
+                                            .clipShape(Capsule())
+                                    } else {
+                                        Image(systemName: "play.circle.fill")
+                                            .font(.system(size: 36))
+                                            .foregroundStyle(.white)
+                                        Text("Đã tạm dừng · Chạm để quét tiếp")
+                                            .font(.system(size: 13.5, weight: .bold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
                             }
                         }
+                        .buttonStyle(.plain)
                     }
                 } else {
                     cameraPermissionPlaceholder
@@ -197,8 +265,8 @@ struct BarcodeScannerView: View {
 
                     Spacer()
 
-                    // Thanh chọn nhanh mức Zoom (điểm ngọt 1.5x cho iPhone 13)
-                    if scanner.authorizationStatus == .authorized {
+                    // Thanh chọn nhanh mức Zoom (ẩn khi đang tạm dừng sau khi quét xong 1 mã)
+                    if scanner.authorizationStatus == .authorized && !scanner.isPaused {
                         HStack(spacing: 6) {
                             ForEach(zoomPresets, id: \.self) { level in
                                 let isSelected = abs(scanner.zoomFactor - level) < 0.2
@@ -228,9 +296,24 @@ struct BarcodeScannerView: View {
                     .stroke(BHXTheme.borderColor(for: colorScheme), lineWidth: 1)
             )
 
-            // Thanh công cụ xử lý mã mờ / chói sáng / đèn Flash / chọn ảnh
+            // Thanh công cụ xử lý quét 1 lần / mã mờ / chói sáng / đèn Flash / chọn ảnh
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
+                    toolPill(
+                        title: settings.singleShotScan ? "Quét 1 lần" : "Liên tục",
+                        icon: settings.singleShotScan ? "1.circle.fill" : "infinity",
+                        active: settings.singleShotScan,
+                        activeColor: green
+                    ) {
+                        FeedbackManager.shared.tapHaptic(enabled: settings.soundEnabled)
+                        settings.singleShotScan.toggle()
+                        onToast(
+                            settings.singleShotScan
+                                ? "Bật quét 1 lần: tự dừng sau mỗi sản phẩm"
+                                : "Quét liên tục: tự khóa mã đang giữ trong khung"
+                        )
+                    }
+
                     if scanner.hasTorch {
                         toolPill(
                             title: scanner.torchLevel.label,
@@ -328,11 +411,12 @@ struct BarcodeScannerView: View {
 
     private var scannerOverlay: some View {
         GeometryReader { geo in
-            let boxWidth = geo.size.width * 0.84
-            let boxHeight: CGFloat = 104
+            let isQR = settings.scanFilterMode == .qr
+            let boxWidth = isQR ? min(geo.size.width * 0.56, 156) : geo.size.width * 0.86
+            let boxHeight: CGFloat = isQR ? 148 : 98
 
             ZStack {
-                // Khung ngắm bo góc nổi bật
+                // Khung ngắm bo góc nổi bật (dạng dải ngang cho Barcode, ô vuông cho QR)
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(
                         scanner.lastFlashSuccess ? Color.green : Color.white.opacity(0.88),
@@ -340,11 +424,16 @@ struct BarcodeScannerView: View {
                     )
                     .frame(width: boxWidth, height: boxHeight)
                     .overlay(
-                        Rectangle()
-                            .fill(BHXTheme.greenBright.opacity(0.85))
-                            .frame(width: boxWidth - 16, height: 2)
-                            .shadow(color: BHXTheme.greenBright, radius: 4)
+                        Group {
+                            if !isQR {
+                                Rectangle()
+                                    .fill(BHXTheme.greenBright.opacity(0.85))
+                                    .frame(width: boxWidth - 16, height: 2)
+                                    .shadow(color: BHXTheme.greenBright, radius: 4)
+                            }
+                        }
                     )
+                    .animation(.spring(response: 0.25, dampingFraction: 0.85), value: isQR)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -55,6 +55,9 @@ final class BarcodeScannerEngine: NSObject, ObservableObject, @unchecked Sendabl
     @Published var manualFocusEnabled: Bool = false
     @Published var manualLensPosition: Float = 0.25
     @Published var blurryBoostEnabled: Bool = true
+    @Published var scanMode: ScanFilterMode = .barcode
+    @Published var singleShotEnabled: Bool = true
+    @Published var lastCapturedCode: String? = nil
     @Published var activeResolutionLabel: String = "4K · Vision AI"
     @Published var focusIndicatorPoint: CGPoint? = nil
     @Published var lastFlashSuccess: Bool = false
@@ -75,10 +78,11 @@ final class BarcodeScannerEngine: NSObject, ObservableObject, @unchecked Sendabl
     private var isConfigured = false
     private var isProcessingFrame = false
     private var frameCounter: UInt64 = 0
-    private var lastDecodedCode: String = ""
-    private var lastDecodedTime: CFTimeInterval = 0
+    private var recentSeenTimes: [String: CFTimeInterval] = [:]
     private var internalPaused: Bool = false
     private var internalBlurryBoost: Bool = true
+    private var internalScanMode: ScanFilterMode = .barcode
+    private var internalSingleShot: Bool = true
 
     // Metal-backed CIContext tái sử dụng trên GPU A15 để khử mờ + tăng tương phản siêu tốc (<10ms)
     private lazy var ciContext: CIContext = {
@@ -91,29 +95,51 @@ final class BarcodeScannerEngine: NSObject, ObservableObject, @unchecked Sendabl
         return CIContext(options: [.useSoftwareRenderer: false, .cacheIntermediates: false])
     }()
 
-    private static let supportedVisionSymbologies: [VNBarcodeSymbology] = [
+    private static let barcodeVisionSymbologies: [VNBarcodeSymbology] = [
         .ean13,
         .ean8,
         .code128,
         .code39,
         .upce,
         .itf14,
-        .i2of5,
+        .i2of5
+    ]
+
+    private static let qrVisionSymbologies: [VNBarcodeSymbology] = [
         .qr,
         .dataMatrix
     ]
 
-    private static let desiredMetadataTypes: [AVMetadataObject.ObjectType] = [
+    private static let barcodeMetadataTypes: [AVMetadataObject.ObjectType] = [
         .ean13,
         .ean8,
         .code128,
         .code39,
         .upce,
         .itf14,
-        .interleaved2of5,
+        .interleaved2of5
+    ]
+
+    private static let qrMetadataTypes: [AVMetadataObject.ObjectType] = [
         .qr,
         .dataMatrix
     ]
+
+    private func visionSymbologies(for mode: ScanFilterMode) -> [VNBarcodeSymbology] {
+        switch mode {
+        case .barcode: return Self.barcodeVisionSymbologies
+        case .qr: return Self.qrVisionSymbologies
+        case .both: return Self.barcodeVisionSymbologies + Self.qrVisionSymbologies
+        }
+    }
+
+    private func metadataTypes(for mode: ScanFilterMode) -> [AVMetadataObject.ObjectType] {
+        switch mode {
+        case .barcode: return Self.barcodeMetadataTypes
+        case .qr: return Self.qrMetadataTypes
+        case .both: return Self.barcodeMetadataTypes + Self.qrMetadataTypes
+        }
+    }
 
     override init() {
         super.init()
@@ -178,21 +204,70 @@ final class BarcodeScannerEngine: NSObject, ObservableObject, @unchecked Sendabl
     }
 
     func setPaused(_ paused: Bool) {
-        sessionQueue.async { [weak self] in
-            self?.internalPaused = paused
+        visionQueue.async { [weak self] in
+            guard let self else { return }
+            self.internalPaused = paused
+            if !paused {
+                self.recentSeenTimes.removeAll()
+            }
         }
         DispatchQueue.main.async {
             self.isPaused = paused
+            if !paused {
+                self.lastCapturedCode = nil
+            }
         }
     }
 
+    func resumeForNextScan() {
+        setPaused(false)
+    }
+
     func setBlurryBoost(_ enabled: Bool) {
-        sessionQueue.async { [weak self] in
+        visionQueue.async { [weak self] in
             self?.internalBlurryBoost = enabled
         }
         DispatchQueue.main.async {
             self.blurryBoostEnabled = enabled
         }
+    }
+
+    func setSingleShot(_ enabled: Bool) {
+        visionQueue.async { [weak self] in
+            guard let self else { return }
+            self.internalSingleShot = enabled
+            if !enabled && self.internalPaused {
+                self.internalPaused = false
+            }
+        }
+        DispatchQueue.main.async {
+            self.singleShotEnabled = enabled
+            if !enabled && self.isPaused {
+                self.isPaused = false
+                self.lastCapturedCode = nil
+            }
+        }
+    }
+
+    func setScanMode(_ mode: ScanFilterMode) {
+        visionQueue.async { [weak self] in
+            guard let self else { return }
+            self.internalScanMode = mode
+            self.recentSeenTimes.removeAll()
+        }
+        sessionQueue.async { [weak self] in
+            guard let self, self.isConfigured else { return }
+            self.applyMetadataTypesLocked(for: mode)
+        }
+        DispatchQueue.main.async {
+            self.scanMode = mode
+        }
+    }
+
+    private func applyMetadataTypesLocked(for mode: ScanFilterMode) {
+        let available = Set(metadataOutput.availableMetadataObjectTypes)
+        let desired = metadataTypes(for: mode)
+        metadataOutput.metadataObjectTypes = desired.filter { available.contains($0) }
     }
 
     // MARK: - Session Configuration (Tối ưu tối đa cho iPhone 13)
@@ -239,13 +314,11 @@ final class BarcodeScannerEngine: NSObject, ObservableObject, @unchecked Sendabl
             return
         }
 
-        // Output 1: Hardware Metadata (cực nhanh cho mã rõ)
+        // Output 1: Hardware Metadata (cực nhanh cho mã rõ, lọc đúng chế độ Barcode / QR / Cả hai)
         if session.canAddOutput(metadataOutput) {
             session.addOutput(metadataOutput)
             metadataOutput.setMetadataObjectsDelegate(self, queue: visionQueue)
-            let available = Set(metadataOutput.availableMetadataObjectTypes)
-            let validTypes = Self.desiredMetadataTypes.filter { available.contains($0) }
-            metadataOutput.metadataObjectTypes = validTypes
+            applyMetadataTypesLocked(for: internalScanMode)
         }
 
         // Output 2: VideoDataOutput 4K cho Vision Neural Engine + Metal CoreImage khử mờ
@@ -499,7 +572,7 @@ final class BarcodeScannerEngine: NSObject, ObservableObject, @unchecked Sendabl
 
     private func makeVisionRequest() -> VNDetectBarcodesRequest {
         let request = VNDetectBarcodesRequest()
-        request.symbologies = Self.supportedVisionSymbologies
+        request.symbologies = visionSymbologies(for: internalScanMode)
         // Tự động chọn Revision mới nhất của hệ điều hành (iOS 17 -> iOS 26 / iOS 27 Neural Engine)
         if let latestRevision = VNDetectBarcodesRequest.supportedRevisions.max() {
             request.revision = latestRevision
@@ -634,19 +707,36 @@ final class BarcodeScannerEngine: NSObject, ObservableObject, @unchecked Sendabl
         return ciContext.createCGImage(working, from: working.extent)
     }
 
-    // MARK: - Debounced Emission
+    // MARK: - Debounced & Presence-Locked Emission (Chống quét lặp tuyệt đối)
 
     private func emitIfAccepted(_ event: BarcodeDetectionEvent) {
+        guard !internalPaused else { return }
+
         let now = CACurrentMediaTime()
-        if event.code == lastDecodedCode && (now - lastDecodedTime) < 1.8 {
+        // Xóa các mã đã rời khỏi khung ngắm lâu hơn 3.5 giây
+        recentSeenTimes = recentSeenTimes.filter { (now - $0.value) < 3.5 }
+
+        // Nếu mã này vẫn đang trong khung / vừa quét trong 3.5s -> chỉ gia hạn thời gian thấy, KHÔNG phát lặp
+        if recentSeenTimes[event.code] != nil {
+            recentSeenTimes[event.code] = now
             return
         }
-        lastDecodedCode = event.code
-        lastDecodedTime = now
+
+        // Chấp nhận quét đúng 1 lần
+        recentSeenTimes[event.code] = now
+
+        let shouldAutoPause = internalSingleShot
+        if shouldAutoPause {
+            internalPaused = true
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.lastFlashSuccess = true
+            if shouldAutoPause {
+                self.isPaused = true
+                self.lastCapturedCode = event.code
+            }
             self.onBarcodeDetected?(event)
             try? await Task.sleep(nanoseconds: 250_000_000)
             self.lastFlashSuccess = false
